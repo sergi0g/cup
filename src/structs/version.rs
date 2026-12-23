@@ -9,8 +9,8 @@ use super::status::Status;
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub struct Version {
     pub major: u32,
-    pub minor: Option<u32>,
-    pub patch: Option<u32>,
+    pub minor: Option<u64>,
+    pub patch: Option<u64>,
 }
 
 impl Version {
@@ -52,20 +52,22 @@ impl Version {
                         Err(_) => return None,
                     }
                 };
-                let minor: Option<u32> = c.name("minor").map(|minor| {
-                    positions.push((minor.start(), minor.end()));
-                    minor
-                        .as_str()
-                        .parse()
-                        .unwrap_or_else(|_| panic!("Minor version invalid in tag {}", tag))
-                });
-                let patch: Option<u32> = c.name("patch").map(|patch| {
-                    positions.push((patch.start(), patch.end()));
-                    patch
-                        .as_str()
-                        .parse()
-                        .unwrap_or_else(|_| panic!("Patch version invalid in tag {}", tag))
-                });
+                // Some tags put long build numbers here, so these are u64. A number that is still too
+                // large means the tag is not treated as a version, as with the major version above
+                let minor: Option<u64> = match c.name("minor") {
+                    Some(minor) => {
+                        positions.push((minor.start(), minor.end()));
+                        Some(minor.as_str().parse().ok()?)
+                    }
+                    None => None,
+                };
+                let patch: Option<u64> = match c.name("patch") {
+                    Some(patch) => {
+                        positions.push((patch.start(), patch.end()));
+                        Some(patch.as_str().parse().ok()?)
+                    }
+                    None => None,
+                };
                 let mut format_str = tag.to_string();
                 positions.reverse();
                 positions.iter().for_each(|(start, end)| {
@@ -182,5 +184,17 @@ mod tests {
         assert_eq!(Version::from_tag("1.21.11-0"               ), Some((Version { major: 1,  minor: Some(21),  patch: Some(11) }, String::from("{}.{}.{}-0"                ))));
         assert_eq!(Version::from_tag("4.1.2.1-full"            ), Some((Version { major: 4,  minor: Some(1),   patch: Some(2)  }, String::from("{}.{}.{}.1-full"           ))));
         assert_eq!(Version::from_tag("v4.0.3-ls215"            ), Some((Version { major: 4,  minor: Some(0),   patch: Some(3)  }, String::from("v{}.{}.{}-ls215"           ))));
+    }
+
+    #[test]
+    fn version_with_large_numbers() {
+        let (version, format_str) =
+            Version::from_tag("2026.12.1248935725633-9d414fde8088").unwrap();
+        assert_eq!(version.to_string(), "2026.12.1248935725633");
+        assert_eq!(format_str, "{}.{}.{}-9d414fde8088");
+
+        // Minor and patch numbers that don't fit in a u64 are not treated as versions
+        assert_eq!(Version::from_tag("1.99999999999999999999"), None);
+        assert_eq!(Version::from_tag("1.2.99999999999999999999"), None);
     }
 }
